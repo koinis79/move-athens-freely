@@ -198,6 +198,7 @@ const BookingPanel = ({ item }: Props) => {
     });
 
     // GA4: add_to_cart
+    trackEvent("book_now_click");
     trackEvent("add_to_cart", {
       currency: "EUR",
       value: subtotal,
@@ -260,6 +261,7 @@ const BookingPanel = ({ item }: Props) => {
       deliveryFee,
     });
 
+    trackEvent("book_now_click");
     trackEvent("add_to_cart", {
       currency: "EUR",
       value: subtotal,
