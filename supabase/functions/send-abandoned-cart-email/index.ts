@@ -1,6 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import Stripe from "https://esm.sh/stripe@14?target=deno";
 
 /* ── app_errors logging ───────────────────────────────────────────────────────
  * Same block in every edge function (they are deliberately self-contained so
@@ -80,7 +79,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
 const INTERNAL_API_KEY = Deno.env.get("INTERNAL_API_KEY")!;
-const STRIPE_SECRET_KEY = Deno.env.get("STRIPE_SECRET_KEY")!;
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 
 const SITE_ORIGIN = "https://movability.gr";
 const WHATSAPP_URL = "https://wa.me/306974633697";
@@ -209,81 +208,40 @@ Deno.serve(async (req: Request) => {
   const items = (booking.booking_items ?? []) as BookingItem[];
 
   // Preserve the original payment choice: a deposit booking must re-mint at 30%,
-  // not full (same logic + metadata as create-checkout-session, so the webhook
-  // records paid/due correctly). Declared here so the email body can use them too.
+  // not full. These amounts are for the email body only — what Stripe charges is
+  // computed by create-checkout-session, so keep the 30% rounding the same here.
   const isDeposit = booking.payment_type === "deposit";
   const fullTotal = Number(booking.total_amount);
   const depositAmount = Math.ceil(fullTotal * 0.30);
 
   // ── Fresh Stripe payment link ──
   // The original checkout session URL expires ~24h after creation, so carts up
-  // to 7 days old need a new session. Mirrors create-checkout-session's line
-  // items; stripe-webhook matches on metadata booking_id/booking_number.
+  // to 7 days old need a new session. Minted by create-checkout-session itself
+  // (called the way a guest checkout calls it) rather than a copy of it: the old
+  // copy missed customer_creation / setup_future_usage / security_deposit, so no
+  // card was saved and deposit-holds could not place the hold. It also stores
+  // the new stripe_session_id on the booking.
   let paymentUrl: string;
   try {
-    const stripe = new Stripe(STRIPE_SECRET_KEY, { apiVersion: "2024-06-20" });
-
-    let lineItems: Stripe.Checkout.SessionCreateParams.LineItem[];
-    if (isDeposit) {
-      const balance = fullTotal - depositAmount;
-      lineItems = [{
-        price_data: {
-          currency: "eur",
-          product_data: {
-            name: `30% Deposit — booking ${booking.booking_number}`,
-            description: `€${balance} balance due in person on delivery (booking total €${fullTotal}).`,
-          },
-          unit_amount: depositAmount * 100,
-        },
-        quantity: 1,
-      }];
-    } else {
-      lineItems = items.map((item) => ({
-        price_data: {
-          currency: "eur",
-          product_data: {
-            name: `${item.equipment?.name_en ?? "Equipment"} — ${item.num_days} day${item.num_days !== 1 ? "s" : ""}`,
-          },
-          unit_amount: Math.round((item.subtotal / item.quantity) * 100),
-        },
-        quantity: item.quantity,
-      }));
-
-      if (Number(booking.delivery_fee) > 0) {
-        lineItems.push({
-          price_data: {
-            currency: "eur",
-            product_data: { name: "Delivery fee" },
-            unit_amount: Math.round(Number(booking.delivery_fee) * 100),
-          },
-          quantity: 1,
-        });
-      }
-    }
-
-    const session = await stripe.checkout.sessions.create({
-      mode: "payment",
-      payment_method_types: ["card"],
-      customer_email: booking.customer_email,
-      line_items: lineItems,
-      metadata: {
-        booking_number: booking.booking_number,
-        booking_id: booking.id,
-        payment_type: isDeposit ? "deposit" : "full",
-        full_total: String(fullTotal),
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/create-checkout-session`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_ANON_KEY,
+        // create-checkout-session builds success_url / cancel_url from this.
+        "Origin": SITE_ORIGIN,
       },
-      success_url: `${SITE_ORIGIN}/booking/confirmation/${booking.booking_number}?paid=1`,
-      cancel_url: `${SITE_ORIGIN}/cart`,
+      body: JSON.stringify({
+        booking_number: booking.booking_number,
+        customer_email: booking.customer_email,
+        payment_type: isDeposit ? "deposit" : "full",
+      }),
     });
-
-    if (!session.url) throw new Error("Stripe session has no URL");
-    paymentUrl = session.url;
-
-    // Point the booking at the fresh session (keeps stripe_session_id NOT NULL).
-    await supabase
-      .from("bookings")
-      .update({ stripe_session_id: session.id })
-      .eq("id", booking.id);
+    const result = await res.json().catch(() => null);
+    if (!res.ok || !result?.url) {
+      throw new Error(`create-checkout-session returned HTTP ${res.status} ${result?.error ?? ""}`.trim());
+    }
+    paymentUrl = result.url;
   } catch (err) {
     await logAppError(`Stripe payment link failed: ${err instanceof Error ? err.message : String(err)}`, {
       booking_number: booking.booking_number,
