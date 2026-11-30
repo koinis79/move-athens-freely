@@ -13,6 +13,7 @@ import { useDeliveryZones } from "@/hooks/useDeliveryZones";
 import { supabase } from "@/integrations/supabase/client";
 import { getPriceForDays } from "@/data/equipment";
 import { normalizePhone, PHONE_ERROR } from "@/lib/phone";
+import { trackEvent } from "@/lib/analytics";
 import { reportClientError } from "@/lib/reportClientError";
 import DeliverySection, {
   getDeliveryFee,
@@ -110,6 +111,14 @@ const Checkout = () => {
   useEffect(() => {
     if (items.length === 0 && !submitting) navigate("/equipment");
   }, [items, navigate, submitting]);
+
+  // Count the visit once, and only with something to buy.
+  const checkoutStartedRef = useRef(false);
+  useEffect(() => {
+    if (checkoutStartedRef.current || items.length === 0) return;
+    checkoutStartedRef.current = true;
+    trackEvent("checkout_started");
+  }, [items.length]);
 
   // Seed the delivery form from the zone the customer picked on the product
   // page (BookingPanel). Their explicit choice becomes the manual override, so
@@ -378,6 +387,7 @@ const Checkout = () => {
         );
       }
 
+      trackEvent("payment_page_opened");
       window.location.href = result.url;
     } catch (err: any) {
       const msg = err?.message ?? "Something went wrong. Please try again.";

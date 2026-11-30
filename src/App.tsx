@@ -11,6 +11,7 @@ import AdminRoute from "@/components/admin/AdminRoute";
 import AdminLayout from "@/components/admin/AdminLayout";
 import Layout from "./components/Layout";
 import ScrollToTop from "./components/ScrollToTop";
+import FunnelTracker from "./components/FunnelTracker";
 import LanguageSync from "./components/LanguageSync";
 import Index from "./pages/Index";
 import Equipment from "./pages/Equipment";
@@ -37,6 +38,7 @@ import AdminCustomersPage from "./pages/admin/AdminCustomersPage";
 import AdminAnalyticsPage from "./pages/admin/AdminAnalyticsPage";
 import BookingsNew from "./pages/admin/BookingsNew";
 import AdminChatsPage from "./pages/admin/AdminChatsPage";
+import AdminFunnelPage from "./pages/admin/AdminFunnelPage";
 import Blog from "./pages/Blog";
 import BlogPost from "./pages/BlogPost";
 import Partners from "./pages/Partners";
@@ -54,6 +56,7 @@ const App = () => (
           <BrowserRouter>
             <LanguageSync />
             <ScrollToTop />
+            <FunnelTracker />
             {/* Vercel Web Analytics: cookieless, no personal identifiers, so it runs
                 for every visitor without waiting for consent. GA4 stays
                 consent-gated in CookieConsent. Admin pages are not counted. */}
@@ -102,6 +105,7 @@ const App = () => (
                 <Route path="/admin/customers" element={<AdminCustomersPage />} />
                 <Route path="/admin/analytics" element={<AdminAnalyticsPage />} />
                 <Route path="/admin/chats" element={<AdminChatsPage />} />
+                <Route path="/admin/funnel" element={<AdminFunnelPage />} />
               </Route>
 
               <Route path="*" element={<NotFound />} />

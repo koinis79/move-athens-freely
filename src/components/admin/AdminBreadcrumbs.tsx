@@ -8,6 +8,7 @@ const routeLabels: Record<string, string> = {
   "/admin/calendar": "Calendar",
   "/admin/customers": "Customers",
   "/admin/chats": "Chats",
+  "/admin/funnel": "Funnel",
 };
 
 const AdminBreadcrumbs = () => {
