@@ -15,7 +15,8 @@ SELECT cron.schedule(
       'Content-Type', 'application/json',
       'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'internal_api_key')
     ),
-    body := jsonb_build_object('booking_id', b.id)
+    body := jsonb_build_object('booking_id', b.id),
+    timeout_milliseconds := 20000
   )
   FROM bookings b
   WHERE b.payment_status = 'pending'

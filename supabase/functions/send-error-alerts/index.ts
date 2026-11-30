@@ -112,7 +112,7 @@ type AppError = {
   context: Record<string, unknown>;
 };
 type CronFailure = { jobname: string; status: string; start_time: string; message: string };
-type HttpFailure = { id: number; created: string; status_code: number | null; timed_out: boolean | null; message: string };
+type HttpFailure = { id: number; created: string; status_code: number | null; timed_out: boolean | null; message: string; request_urls?: string[] };
 type Pending = {
   since: string;
   until: string;
@@ -241,18 +241,69 @@ const CRON_NAMES: Record<string, string> = {
   "special-requirements-retention": "the nightly clean-up of special requirements",
 };
 
+// Edge function slug in a pg_net request URL → how the owner would describe it.
+const FUNCTION_NAMES: Record<string, string> = {
+  "send-daily-digest": "your daily schedule email",
+  "send-abandoned-cart-email": "the checkout-reminder emails",
+  "deposit-holds": "the hourly deposit check",
+  "weekly-schedule-email": "the Sunday weekly schedule email",
+  "send-error-alerts": "the hourly alert check",
+};
+
 const PG_NET_SOURCE = "cron → edge function (pg_net)";
+const PG_NET_TIMEOUT_SOURCE = "cron → edge function (pg_net timeout)";
+
+// pg_net failures are grouped per job, and timeouts apart from real failures:
+// the source is "<base>: <slug>" (or "<slug> or <slug>" when two jobs ran at
+// once and either could be the one), or just the base when no job matched.
+function pgNetSource(h: HttpFailure): string {
+  const base = isPgNetTimeout(h) ? PG_NET_TIMEOUT_SOURCE : PG_NET_SOURCE;
+  const slugs = (h.request_urls ?? []).map((u) => u.match(/\/functions\/v1\/([^/?#]+)/)?.[1] ?? u);
+  return slugs.length ? `${base}: ${slugs.join(" or ")}` : base;
+}
+
+// Some pg_net versions leave timed_out null and only set the error text. With
+// an HTTP status the function did answer, whatever the body says.
+function isPgNetTimeout(h: HttpFailure): boolean {
+  return h.status_code == null && (h.timed_out === true || /^timeout|timed out/i.test(h.message));
+}
+
+function explainPgNet(source: string): Explain | null {
+  const timeout = source.startsWith(PG_NET_TIMEOUT_SOURCE);
+  if (!timeout && !source.startsWith(PG_NET_SOURCE)) return null;
+  const slugs = source.slice((timeout ? PG_NET_TIMEOUT_SOURCE : PG_NET_SOURCE).length).replace(/^: /, "");
+  const name = slugs
+    ? slugs.split(" or ").map((s) => FUNCTION_NAMES[s] ?? `the "${s}" job`).join(" or ")
+    : "";
+  const suffix = name ? ` (${name})` : "";
+  if (!timeout) {
+    return {
+      headline: "A scheduled job failed",
+      what: `An automatic scheduled job failed${suffix}.`,
+      who: "Nobody yet — depends on the job.",
+      todo: "Tell Claude.",
+    };
+  }
+  return {
+    headline: "An automatic job didn't answer in time",
+    what: `An automatic job didn't answer in time${suffix}. It may still have worked.`,
+    who: "Probably nobody — the job usually finishes anyway.",
+    todo: "Nothing unless this repeats; tell Claude if you see it again.",
+  };
+}
 
 function explain(source: string): Explain {
   // Browser reports are stored as "client:checkout" / "client:admin-new-booking".
   const key = source.replace(/^client:/, "");
   if (EXPLAIN[key]) return EXPLAIN[key];
-  if (source.startsWith("cron: ") || source === PG_NET_SOURCE) {
-    const job = source.startsWith("cron: ") ? source.slice(6) : "";
-    const name = job ? CRON_NAMES[job] ?? `the scheduled job "${job}"` : "";
+  const pgNet = explainPgNet(source);
+  if (pgNet) return pgNet;
+  if (source.startsWith("cron: ")) {
+    const job = source.slice(6);
+    const name = CRON_NAMES[job] ?? `the scheduled job "${job}"`;
     return {
       headline: "A scheduled job failed",
-      what: name ? `An automatic scheduled job failed (${name}).` : "An automatic scheduled job failed.",
+      what: `An automatic scheduled job failed (${name}).`,
       who: "Nobody yet — depends on the job.",
       todo: "Tell Claude.",
     };
@@ -299,8 +350,8 @@ function groupPending(p: Pending): Group[] {
   for (const e of p.errors) add(e.source, e.severity, e.created_at, e.message, e.context);
   for (const c of p.cron_failures) add(`cron: ${c.jobname}`, "error", c.start_time, c.message || c.status);
   for (const h of p.http_failures) {
-    const what = h.timed_out ? "timed out" : h.status_code ? `HTTP ${h.status_code}` : "request failed";
-    add(PG_NET_SOURCE, "error", h.created, `${what}: ${h.message}`);
+    const what = isPgNetTimeout(h) ? "timed out" : h.status_code ? `HTTP ${h.status_code}` : "request failed";
+    add(pgNetSource(h), "error", h.created, `${what}: ${h.message}`);
   }
 
   // Urgent first, then by severity and count; information-only groups last.

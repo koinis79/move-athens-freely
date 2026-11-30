@@ -17,7 +17,8 @@ SELECT cron.schedule(
       'Content-Type', 'application/json',
       'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'internal_api_key')
     ),
-    body := '{"action":"run"}'::jsonb
+    body := '{"action":"run"}'::jsonb,
+    timeout_milliseconds := 20000
   );
 $$
 );
