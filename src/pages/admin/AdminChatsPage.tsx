@@ -14,6 +14,7 @@ import { ChevronDown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { notifyChatsChanged } from "@/lib/adminEvents";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -41,6 +42,7 @@ const AdminChatsPage = () => {
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<Conversation | null>(null);
 
   const fetchChats = async () => {
@@ -70,6 +72,28 @@ const AdminChatsPage = () => {
     } else {
       toast({ title: "Marked as read" });
       setChats((prev) => prev.map((c) => c.id === id ? { ...c, is_read: true } : c));
+      notifyChatsChanged();
+    }
+  };
+
+  const markAllAsRead = async () => {
+    // Bound by the newest chat on screen, so a chat that arrives after the
+    // page loaded is not marked read before the admin has seen it.
+    const newestLoaded = chats[0]?.created_at;
+    if (!newestLoaded) return;
+    setMarkingAll(true);
+    const { error } = await supabase
+      .from("chat_conversations")
+      .update({ is_read: true })
+      .eq("is_read", false)
+      .lte("created_at", newestLoaded);
+    setMarkingAll(false);
+    if (error) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } else {
+      toast({ title: "All chats marked as read" });
+      setChats((prev) => prev.map((c) => c.is_read ? c : { ...c, is_read: true }));
+      notifyChatsChanged();
     }
   };
 
@@ -87,6 +111,7 @@ const AdminChatsPage = () => {
       toast({ title: "Conversation deleted" });
       setChats((prev) => prev.filter((c) => c.id !== id));
       if (openId === id) setOpenId(null);
+      notifyChatsChanged();
     }
   };
 
@@ -94,14 +119,19 @@ const AdminChatsPage = () => {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold font-heading">
-        Chats
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-bold font-heading">Chats</h1>
         {unread > 0 && (
-          <Badge variant="outline" className="ml-3 align-middle text-xs bg-primary/15 text-primary border-primary/30">
-            {unread} unread
-          </Badge>
+          <>
+            <Badge variant="outline" className="text-xs bg-primary/15 text-primary border-primary/30">
+              {unread} unread
+            </Badge>
+            <Button size="sm" variant="outline" disabled={markingAll} onClick={markAllAsRead}>
+              {markingAll ? "Saving…" : "Mark all as read"}
+            </Button>
+          </>
         )}
-      </h1>
+      </div>
 
       <Card>
         <Table>
