@@ -40,10 +40,6 @@ const EquipmentCard = ({ item }: { item: EquipmentItem }) => {
           <Badge variant="secondary" className="absolute left-3 top-3 text-xs font-semibold bg-primary text-white hover:bg-primary/90 border-transparent shadow-sm">
             {item.category}
           </Badge>
-          {/* Price badge — top-right corner */}
-          <div className="absolute right-3 top-3 rounded-full bg-primary text-primary-foreground px-3 py-1 text-sm font-bold shadow-md">
-            from €{item.priceTier1}
-          </div>
         </div>
 
         <CardContent className="flex flex-col gap-2 p-5">
@@ -58,11 +54,10 @@ const EquipmentCard = ({ item }: { item: EquipmentItem }) => {
 
           <p className="text-sm text-muted-foreground line-clamp-2">{item.description}</p>
 
-          <div className="mt-1 flex items-baseline gap-1">
-            <span className="text-sm text-muted-foreground">From</span>
-            <span className="text-2xl font-bold text-primary">€{item.priceTier1}</span>
-            <span className="text-xs text-muted-foreground ml-1">per rental period</span>
-          </div>
+          {/* The card's only price (the image badge used to repeat it). */}
+          <p className="mt-1 text-lg font-bold text-primary">
+            {t("product.cardFromPrice", { price: item.priceTier1 })}
+          </p>
 
           <Button className="mt-2 w-full rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 font-semibold" tabIndex={-1}>
             Rent Now
