@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, X } from "lucide-react";
+import { useMobileStickyBar } from "@/hooks/useMobileStickyBar";
 
 const DISMISS_KEY = "article_sticky_cta_dismissed";
 
 export default function StickyMobileCTA() {
   const [show, setShow] = useState(false);
+  const stickyBarRef = useMobileStickyBar();
   const [dismissed, setDismissed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return sessionStorage.getItem(DISMISS_KEY) === "1";
@@ -30,7 +32,7 @@ export default function StickyMobileCTA() {
   };
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-border bg-background/95 backdrop-blur p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(0,0,0,0.1)] md:hidden">
+    <div ref={stickyBarRef} className="fixed bottom-0 left-0 right-0 z-40 border-t border-border bg-background/95 backdrop-blur p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(0,0,0,0.1)] md:hidden">
       <div className="flex items-center justify-between gap-3 max-w-md mx-auto">
         <button
           type="button"

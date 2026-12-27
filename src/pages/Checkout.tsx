@@ -13,6 +13,7 @@ import { useDeliveryZones } from "@/hooks/useDeliveryZones";
 import { supabase } from "@/integrations/supabase/client";
 import { getPriceForDays } from "@/data/equipment";
 import { normalizePhone, PHONE_ERROR } from "@/lib/phone";
+import { WHATSAPP_URL } from "@/lib/whatsapp";
 import { trackEvent } from "@/lib/analytics";
 import { reportClientError } from "@/lib/reportClientError";
 import DeliverySection, {
@@ -466,7 +467,7 @@ const Checkout = () => {
                     type="tel"
                     inputMode="tel"
                     autoComplete="tel"
-                    placeholder="+44 7700 900123"
+                    placeholder="e.g. +44 7700 900123"
                     value={customer.phone}
                     onChange={(e) => setC("phone", e.target.value)}
                     className={customerErrors.phone ? "border-destructive" : ""}
@@ -727,6 +728,19 @@ const Checkout = () => {
               <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
                 <ShieldCheck className="h-3.5 w-3.5 text-accent" />
                 Secure payment via Stripe. Free cancellation up to 48h.
+              </p>
+
+              {/* Replaces the floating chat/WhatsApp buttons, which are hidden
+                  on checkout. FunnelTracker counts the click as whatsapp_click. */}
+              <p className="text-center text-sm">
+                <a
+                  href={WHATSAPP_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary underline underline-offset-4 hover:text-primary/80"
+                >
+                  {t("checkout.waQuestions")}
+                </a>
               </p>
             </div>
           </div>

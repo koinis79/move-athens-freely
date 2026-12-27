@@ -120,3 +120,18 @@
     @apply top-4;
   }
 }
+
+/* Floating chat + WhatsApp buttons (ChatLauncher). On phones they sit 12px
+   above the page's sticky bottom bar, whose height useMobileStickyBar publishes
+   as --mobile-sticky-bar; with no bar, 12px above the safe-area inset. The
+   teaser sits above the 52px button row + its 2px dark-mode ring + 16px gap. */
+.floating-launcher {
+  bottom: calc(var(--mobile-sticky-bar, env(safe-area-inset-bottom, 0px)) + 0.75rem);
+}
+.floating-teaser {
+  bottom: calc(var(--mobile-sticky-bar, env(safe-area-inset-bottom, 0px)) + 0.75rem + 70px);
+}
+@media (min-width: 768px) {
+  .floating-launcher { bottom: 1.5rem; }
+  .floating-teaser { bottom: 6.5rem; }
+}

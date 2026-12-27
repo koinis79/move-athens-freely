@@ -24,6 +24,7 @@ import { getPriceForDays, type EquipmentItem } from "@/data/equipment";
 import { useCart } from "@/context/CartContext";
 import { useToast } from "@/hooks/use-toast";
 import { trackEvent } from "@/lib/analytics";
+import { useMobileStickyBar } from "@/hooks/useMobileStickyBar";
 
 interface DeliveryZone {
   id: string;
@@ -119,6 +120,7 @@ const BookingPanel = ({ item }: Props) => {
    * Applied once, guarded by a ref, so it can never fight a later manual edit.
    */
   const prefillApplied = useRef(false);
+  const stickyBarRef = useMobileStickyBar();
   useEffect(() => {
     if (prefillApplied.current) return;
     prefillApplied.current = true;
@@ -559,7 +561,7 @@ const BookingPanel = ({ item }: Props) => {
       </div>
 
       {/* Sticky Mobile Booking Bar */}
-      <div className="fixed bottom-0 left-0 right-0 border-t border-border bg-background p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(0,0,0,0.1)] z-50 md:hidden">
+      <div ref={stickyBarRef} className="fixed bottom-0 left-0 right-0 border-t border-border bg-background p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(0,0,0,0.1)] z-50 md:hidden">
         <div className="flex items-center justify-between gap-4 max-w-lg mx-auto">
           <div className="flex flex-col">
             {numDays > 0 && zoneId ? (

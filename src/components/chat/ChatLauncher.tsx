@@ -3,14 +3,15 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import { MessageSquareText, MessageCircle, X } from "lucide-react";
 import { trackEvent } from "@/lib/analytics";
+import { cn } from "@/lib/utils";
+import { WHATSAPP_URL } from "@/lib/whatsapp";
 import ChatPanel from "./ChatPanel";
 
 /** Set once the teaser has been seen or the chat opened — never shown again. */
 const TEASER_KEY = "chat_teaser_seen";
 const TEASER_DELAY_MS = 8000;
-
-const WHATSAPP_URL =
-  "https://wa.me/306974633697?text=Hi!%20I%27m%20interested%20in%20renting%20mobility%20equipment%20in%20Athens.";
+/** Phones: "Ask us" shrinks to a round icon after this long, or on first scroll. */
+const COLLAPSE_DELAY_MS = 5000;
 
 /** Reads the flag defensively: private mode and blocked storage both throw. */
 function teaserAlreadySeen(): boolean {
@@ -39,9 +40,15 @@ function markTeaserSeen() {
  * brand blue with a visible text label, which is also why the label is real text
  * rather than an icon with a tooltip: a tooltip is invisible on touch.
  *
- * Still exactly ONE fixed element, at the same anchor, keeping the single
- * footprint validated at 320-414px. `bottom-24` on mobile clears the sticky
- * product CTA bar; `md:bottom-6` drops it on desktop where no such bar exists.
+ * Still exactly ONE fixed element, keeping the single footprint validated at
+ * 320-414px. On phones it sits just above the page's sticky bottom bar, using
+ * the bar's measured height (.floating-launcher in index.css and
+ * useMobileStickyBar), so it never covers Rent Now / Add to Cart; on desktop it
+ * is at bottom-6. On phones the "Ask us" label collapses to a round icon after
+ * the first scroll or 5 s. On /checkout they are hidden on phones only (a
+ * max-md:hidden wrapper; desktop keeps them exactly as before): the phone
+ * checkout gets a plain WhatsApp text link under the pay button instead, which
+ * all sizes show (Checkout.tsx).
  * Nothing is rendered off-screen — the teaser and panel mount and unmount rather
  * than being parked outside the viewport with a transform, which is the mistake
  * that made every page pan sideways at 390px (docs §11, Sep 16).
@@ -51,10 +58,27 @@ const ChatLauncher = () => {
   const { pathname } = useLocation();
   const [panelOpen, setPanelOpen] = useState(false);
   const [teaserOpen, setTeaserOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const launcherRef = useRef<HTMLButtonElement>(null);
 
-  // Checkout is a payment flow — never interrupt it with a promotional bubble.
-  const suppressTeaser = pathname.startsWith("/checkout");
+  // Checkout is a payment flow: never a promotional bubble, and on phones no
+  // floating buttons either. One path for both languages (not in the URL).
+  const onCheckout = pathname.startsWith("/checkout");
+  const suppressTeaser = onCheckout;
+
+  // Collapse once, on the first scroll or after 5 s, and stay collapsed. The
+  // classes below only apply under md, so desktop keeps the full label.
+  useEffect(() => {
+    if (collapsed) return;
+    const collapse = () => setCollapsed(true);
+    const onScroll = () => { if (window.scrollY > 8) collapse(); };
+    const id = window.setTimeout(collapse, COLLAPSE_DELAY_MS);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [collapsed]);
 
   useEffect(() => {
     if (suppressTeaser || panelOpen || teaserAlreadySeen()) return;
@@ -86,9 +110,7 @@ const ChatLauncher = () => {
     launcherRef.current?.focus();
   };
 
-  if (panelOpen) return <ChatPanel onClose={closePanel} />;
-
-  return (
+  const content = panelOpen ? <ChatPanel onClose={closePanel} /> : (
     <>
       {teaserOpen && (
         /* Deliberately NOT role="alert"/aria-live: an unprompted promotional
@@ -98,12 +120,12 @@ const ChatLauncher = () => {
            the bubble simply appears.
            Offsets are derived, not guessed, and the dark-mode ring counts: it is
            a box-shadow drawn 2px OUTSIDE the box, so it extends the visual edge
-           without taking layout space.
-             phone  — row 52px at bottom-24: occupies 96-148px, ring to 150px,
-                      so the teaser needs >=162px. 10.5rem = 168px -> 18px clear.
+           without taking layout space (.floating-teaser in index.css).
+             phone  — row 52px at B (= bar + 12px), ring to B+54px; the teaser
+                      is at B+70px -> 16px clear.
              md     — row 56px at bottom-6: occupies 24-80px, ring to 82px,
                       so the teaser needs >=94px. 6.5rem = 104px -> 22px clear. */
-        <div className="fixed bottom-[10.5rem] right-3 z-50 w-[15rem] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-border bg-background p-3 shadow-xl md:bottom-[6.5rem] md:right-6">
+        <div className="floating-teaser fixed right-3 z-50 w-[15rem] max-w-[calc(100vw-1.5rem)] rounded-2xl border border-border bg-background p-3 shadow-xl md:right-6">
           <button
             type="button"
             onClick={dismissTeaser}
@@ -125,7 +147,7 @@ const ChatLauncher = () => {
       {/* ONE fixed container, two controls. Keeping both inside a single fixed
           element preserves the single footprint and z-index already validated at
           320-414px, instead of adding a second independently-positioned box. */}
-      <div className="fixed bottom-24 right-6 z-50 flex items-center gap-2 md:bottom-6">
+      <div className="floating-launcher fixed right-4 z-50 flex items-center gap-2 md:right-6">
         <button
           ref={launcherRef}
           type="button"
@@ -134,17 +156,21 @@ const ChatLauncher = () => {
           /* Heights are explicit rather than derived from padding, so the row
              height used in the teaser arithmetic above is exact: 52px phone,
              56px from md up — matching the WhatsApp button at both breakpoints. */
-          className="flex h-[52px] items-center gap-2 rounded-full px-5 text-white shadow-lg transition-transform duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 max-md:px-4 md:h-14"
+          className={cn(
+            "flex h-[52px] items-center gap-2 rounded-full px-5 text-white shadow-lg transition-transform duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 max-md:px-4 md:h-14",
+            // Phones, once collapsed: a 52px circle. The aria-label above still names it.
+            collapsed && "max-md:w-[52px] max-md:justify-center max-md:px-0",
+          )}
           style={{ backgroundColor: "#2563EB" }}
         >
           <MessageSquareText className="h-[22px] w-[22px] shrink-0" aria-hidden="true" />
           {/* Two labels rather than JS width detection: the short one shows at
               <=480px via Tailwind's max-[480px] variant, so there is no layout
               shift on resize and no hydration mismatch. */}
-          <span className="whitespace-nowrap text-base font-semibold md:text-[17px] max-[480px]:hidden">
+          <span className={cn("whitespace-nowrap text-base font-semibold md:text-[17px] max-[480px]:hidden", collapsed && "max-md:!hidden")}>
             {t("chat.launcherLabel")}
           </span>
-          <span className="hidden whitespace-nowrap text-base font-semibold md:text-[17px] max-[480px]:inline">
+          <span className={cn("hidden whitespace-nowrap text-base font-semibold md:text-[17px] max-[480px]:inline", collapsed && "max-md:!hidden")}>
             {t("chat.launcherLabelShort")}
           </span>
         </button>
@@ -171,6 +197,12 @@ const ChatLauncher = () => {
       </div>
     </>
   );
+
+  // Phones on checkout: hidden (display:none also hides the fixed children).
+  // Desktop checkout: rendered exactly as on every other page. The wrapper is
+  // always there, only its class changes, so moving to or from /checkout never
+  // remounts an open chat panel. It has no box of its own (children are fixed).
+  return <div className={onCheckout ? "max-md:hidden" : undefined}>{content}</div>;
 };
 
 export default ChatLauncher;
