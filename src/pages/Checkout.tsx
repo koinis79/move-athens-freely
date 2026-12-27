@@ -168,8 +168,9 @@ const Checkout = () => {
 
   const deliveryFee = getDeliveryFee(delivery, zones, rentalStart, rentalEnd);
   const total = equipmentTotal + deliveryFee;
-  // Refundable security deposits are collected in person at delivery — shown for
-  // information only, never added to the online total or charged via Stripe.
+  // Refundable security deposits: held on the card (not charged) from the day
+  // before delivery and released after pick-up (deposit-holds). Shown for
+  // information only, never added to the online total.
   const securityDeposit = lineItems.reduce(
     (s, i) => s + (i.equipment.depositAmount ?? 0) * i.quantity,
     0
@@ -692,7 +693,7 @@ const Checkout = () => {
                 )}
                 {securityDeposit > 0 && (
                   <p className="border-t pt-2 text-xs text-muted-foreground">
-                    {t("product.securityDepositShort", { amount: securityDeposit })}
+                    {t("product.securityDepositNote", { amount: securityDeposit })}
                   </p>
                 )}
               </div>

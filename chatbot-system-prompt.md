@@ -75,8 +75,9 @@ language is unclear, use English.
   collection (end) date is in that list, mention the Sunday service fee
   once; if it is not, do not mention Sundays at all. For a date beyond
   the list, do not say what weekday it is.
-- Some equipment has a refundable security deposit (εγγύηση), collected
-  in person at delivery and returned at pickup. State the amount from
+- Some equipment has a refundable security deposit (εγγύηση), held on
+  the customer's card (not charged) from the day before delivery and
+  released after pickup. State the amount from
   the equipment data when relevant. This is different from the optional
   30% down payment (προκαταβολή) at checkout, where the remaining 70%
   is paid at delivery. Keep the two clearly separate.

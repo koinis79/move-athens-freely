@@ -20,9 +20,11 @@ import {
 } from "@/components/ui/select";
 import { useTranslation } from "react-i18next";
 import { supabase } from "@/integrations/supabase/client";
-import { getPriceForDays, type EquipmentItem } from "@/data/equipment";
+import { getPriceForDays, getTierRange, type EquipmentItem } from "@/data/equipment";
 import { useCart } from "@/context/CartContext";
 import { useToast } from "@/hooks/use-toast";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { getCollectionSurcharge, getDeliverySurcharge } from "@/components/checkout/DeliverySection";
 import { trackEvent } from "@/lib/analytics";
 import { useMobileStickyBar } from "@/hooks/useMobileStickyBar";
 
@@ -96,6 +98,12 @@ const BookingPanel = ({ item }: Props) => {
   const [pendingCheckout, setPendingCheckout] = useState(false);
   const datePickerRef = useRef<HTMLDivElement>(null);
   const zonePickerRef = useRef<HTMLDivElement>(null);
+  // Phones (<768px) don't ask for the delivery zone here: Checkout asks
+  // delivery/pickup + zone anyway, so it was the same question twice. Items
+  // are added without a zone and Checkout's own form prices the delivery.
+  // Desktop keeps the zone select and still requires it.
+  const isMobile = useIsMobile();
+  const zoneRequired = !isMobile;
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -165,6 +173,30 @@ const BookingPanel = ({ item }: Props) => {
   const deliveryFee = selectedZone?.delivery_fee ?? 0;
   const total = subtotal + deliveryFee;
 
+  /** "€79 — same price for up to 3 days": the tier's real boundaries. */
+  const tierRange = getTierRange(numDays);
+  const unitPrice = numDays > 0 ? getPriceForDays(item, numDays) : 0;
+  const priceLine = tierRange.min === 1
+    ? t("product.samePriceUpTo", { price: unitPrice, max: tierRange.max })
+    : t("product.samePriceRange", { price: unitPrice, min: tierRange.min, max: tierRange.max });
+
+  /**
+   * Date-dependent delivery fees, from the same functions Checkout uses (and
+   * create_booking mirrors): Sunday delivery and Sunday collection. Store
+   * pickup has none. The evening-slot surcharge depends on the slot picked at
+   * Checkout, not on the dates, so it is shown there.
+   */
+  const dateFees = (() => {
+    if (!startDate || !endDate || numDays === 0) return null;
+    if (selectedZone?.slug === "store-pickup") return t("product.feeNone");
+    const parts: string[] = [];
+    const delivery = getDeliverySurcharge("delivery", "daytime", startDate);
+    const collection = getCollectionSurcharge("delivery", endDate);
+    if (delivery > 0) parts.push(t("product.feeSundayDelivery", { amount: delivery }));
+    if (collection > 0) parts.push(t("product.feeSundayCollection", { amount: collection }));
+    return parts.length ? parts.join(" · ") : t("product.feeNone");
+  })();
+
   const dateRangeLabel = () => {
     if (startDate && endDate) {
       return `${format(startDate, "MMM d")} – ${format(endDate, "MMM d")}`;
@@ -181,8 +213,8 @@ const BookingPanel = ({ item }: Props) => {
     // depends on another layer being correct is not a guard.
     if (numDays > MAX_RENTAL_DAYS) return;
 
-    // Nudge user to select zone, but don't block
-    if (!zoneId) {
+    // Desktop: nudge the user to select a zone. Phones: chosen at checkout.
+    if (!zoneId && zoneRequired) {
       setZoneError(true);
       zonePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       setTimeout(() => setZoneError(false), 3000);
@@ -246,7 +278,7 @@ const BookingPanel = ({ item }: Props) => {
       datePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    if (!zoneId) {
+    if (!zoneId && zoneRequired) {
       setZoneError(true);
       zonePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       setTimeout(() => setZoneError(false), 3000);
@@ -276,23 +308,18 @@ const BookingPanel = ({ item }: Props) => {
 
     setPendingCheckout(true);
   };
+  const hasDates = !!startDate && !!endDate && numDays > 0;
+
+  /** Phone bottom bar, the one main action: "Select dates" opens the
+   *  calendar; once dates are set it is "Rent now". */
   const handleMobileButton = () => {
-    if (!startDate || !endDate) {
+    if (!hasDates) {
       datePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    } else if (!zoneId) {
-      setZoneError(true);
-      zonePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      setTimeout(() => setZoneError(false), 3000);
+      setCalOpen(true);
     } else {
-      handleAddToCart();
+      handleRentNow();
     }
   };
-
-  const mobileButtonText = !startDate || !endDate
-    ? "Select Dates"
-    : !zoneId
-      ? "Select Zone"
-      : "Rent Now";
 
   return (
     <div className="space-y-6">
@@ -454,8 +481,8 @@ const BookingPanel = ({ item }: Props) => {
           </div>
         </div>
 
-        {/* Delivery zone */}
-        <div ref={zonePickerRef} className="space-y-1.5">
+        {/* Delivery zone: desktop only. Phones choose it at checkout. */}
+        <div ref={zonePickerRef} className="hidden md:block space-y-1.5">
           <label className="text-sm font-medium text-foreground">
             Delivery Zone
           </label>
@@ -479,25 +506,25 @@ const BookingPanel = ({ item }: Props) => {
               Please select where we should deliver
             </p>
           )}
-          <p className="text-xs text-muted-foreground mt-1">
-            Evening & weekend surcharges may apply at checkout
-          </p>
+          {dateFees && (
+            <p className="text-xs text-muted-foreground mt-1">{dateFees}</p>
+          )}
+        </div>
+
+        {/* Phones: no zone select, so say where delivery is chosen. */}
+        <div className="space-y-1 md:hidden">
+          <p className="text-sm font-medium text-foreground">{t("product.deliveryAtCheckout")}</p>
+          {dateFees && <p className="text-xs text-muted-foreground">{dateFees}</p>}
         </div>
 
         {/* Price summary */}
         {numDays > 0 && (
           <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-foreground">
-                {numDays} day{numDays !== 1 ? "s" : ""}
-                {qty > 1 && <span className="text-muted-foreground font-normal"> × {qty}</span>}
-              </span>
-              <div className="text-right">
-                <span className="font-semibold text-foreground">€{subtotal}</span>
-                <span className="ml-2 text-xs text-primary font-medium">
-                  ({numDays <= 3 ? "1–3" : numDays <= 7 ? "4–7" : numDays <= 14 ? "8–14" : "15–30"} day rate)
-                </span>
-              </div>
+              <span className="font-medium text-foreground">{priceLine}</span>
+              {qty > 1 && (
+                <span className="shrink-0 font-semibold text-foreground">× {qty} = €{subtotal}</span>
+              )}
             </div>
 
             <div className="flex items-center justify-between">
@@ -507,7 +534,10 @@ const BookingPanel = ({ item }: Props) => {
                   {deliveryFee === 0 ? "Free" : `€${deliveryFee}`}
                 </span>
               ) : (
-                <span className="text-xs italic text-muted-foreground">Select delivery zone</span>
+                <span className="text-xs italic text-muted-foreground">
+                  <span className="md:hidden">{t("product.deliveryAtCheckout")}</span>
+                  <span className="hidden md:inline">Select delivery zone</span>
+                </span>
               )}
             </div>
 
@@ -521,8 +551,10 @@ const BookingPanel = ({ item }: Props) => {
           </div>
         )}
 
-        {/* Refundable security deposit — informational, collected in person at
-            delivery, never charged online and NOT part of the total above. */}
+        {/* Refundable security deposit, NOT part of the total above: held on the
+            card from the day before delivery and released after pick-up
+            (create-checkout-session saves the card, deposit-holds places and
+            releases the hold). */}
         {item.depositAmount > 0 && (
           <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
@@ -533,11 +565,24 @@ const BookingPanel = ({ item }: Props) => {
         <Button
           size="lg"
           className="w-full rounded-xl text-lg py-6 font-bold"
-          disabled={!startDate || !endDate || numDays === 0}
+          disabled={!hasDates}
           onClick={handleRentNow}
         >
-          Rent Now
-          <ArrowRight className="ml-2 h-5 w-5" />
+          {hasDates ? (
+            <>
+              Rent Now
+              <ArrowRight className="ml-2 h-5 w-5" />
+            </>
+          ) : (
+            <>
+              {/* Phones say why it is disabled; desktop is unchanged. */}
+              <span className="md:hidden">{t("product.pickDatesFirst")}</span>
+              <span className="hidden md:inline-flex md:items-center">
+                Rent Now
+                <ArrowRight className="ml-2 h-5 w-5" />
+              </span>
+            </>
+          )}
         </Button>
         <p className="text-center text-xs text-muted-foreground -mt-2">
           Takes 2 minutes · No account needed
@@ -564,16 +609,11 @@ const BookingPanel = ({ item }: Props) => {
       <div ref={stickyBarRef} className="fixed bottom-0 left-0 right-0 border-t border-border bg-background p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(0,0,0,0.1)] z-50 md:hidden">
         <div className="flex items-center justify-between gap-4 max-w-lg mx-auto">
           <div className="flex flex-col">
-            {numDays > 0 && zoneId ? (
+            {numDays > 0 ? (
               <>
                 <span className="text-xs text-muted-foreground">
                   {numDays} day{numDays !== 1 ? "s" : ""}{qty > 1 ? ` × ${qty}` : ""}
                 </span>
-                <span className="text-xl font-bold text-primary">€{total}</span>
-              </>
-            ) : numDays > 0 ? (
-              <>
-                <span className="text-xs text-muted-foreground">{numDays} day{numDays !== 1 ? "s" : ""}</span>
                 <span className="text-xl font-bold text-primary">€{subtotal}</span>
               </>
             ) : (
@@ -586,20 +626,19 @@ const BookingPanel = ({ item }: Props) => {
           <Button
             size="lg"
             className="flex-1 max-w-[200px] rounded-xl text-base"
-            onClick={() => {
-              if (!startDate || !endDate) {
-                datePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-              } else if (!zoneId) {
-                setZoneError(true);
-                zonePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-                setTimeout(() => setZoneError(false), 3000);
-              } else {
-                handleRentNow();
-              }
-            }}
+            onClick={handleMobileButton}
           >
-            <ShoppingCart className="mr-2 h-4 w-4" />
-            {mobileButtonText}
+            {hasDates ? (
+              <>
+                <ShoppingCart className="mr-2 h-4 w-4" />
+                {t("product.rentNow")}
+              </>
+            ) : (
+              <>
+                <CalendarIcon className="mr-2 h-4 w-4" />
+                {t("product.selectDates")}
+              </>
+            )}
           </Button>
         </div>
       </div>

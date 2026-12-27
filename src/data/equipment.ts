@@ -33,11 +33,20 @@ export interface EquipmentItem {
   availability: Availability;
   popular?: boolean;
   image: string;
-  /** Refundable security deposit (€), collected in person at delivery. 0 = none. */
+  /** Refundable security deposit (€), held on the card (not charged) and released after pick-up. 0 = none. */
   depositAmount: number;
 }
 
 /** Return the correct tier price for a given number of rental days */
+/** Day range of the price tier a rental falls in: the same boundaries as
+ *  getPriceForDays() below (and create_booking): 1–3, 4–7, 8–14, 15–30. */
+export function getTierRange(days: number): { min: number; max: number } {
+  if (days <= 3) return { min: 1, max: 3 };
+  if (days <= 7) return { min: 4, max: 7 };
+  if (days <= 14) return { min: 8, max: 14 };
+  return { min: 15, max: 30 };
+}
+
 export function getPriceForDays(item: EquipmentItem, days: number): number {
   if (days <= 3) return item.priceTier1;
   if (days <= 7) return item.priceTier2;

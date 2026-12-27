@@ -138,7 +138,7 @@
     "4to7days": "4–7 Days",
     "8to14days": "8–14 Days",
     "faq1q": "Do I need to leave a deposit?",
-    "faq1a": "Some items — such as power wheelchairs and mobility scooters — have a refundable security deposit, shown on each product page. It is collected in person at delivery (never charged online) and returned in full once the equipment is picked up in good condition.",
+    "faq1a": "Some items — such as power wheelchairs and mobility scooters — have a refundable security deposit, shown on each product page. It is held on your card (not charged) from the day before delivery and released after pick-up.",
     "faq2q": "Can I extend my rental period?",
     "faq2a": "Absolutely. Contact us at least 24 hours before your rental ends and we'll extend it — subject to availability.",
     "faq3q": "Is the equipment sanitized?",
@@ -147,9 +147,18 @@
     "faq4a": "All equipment is covered by our rental insurance. Contact us immediately and we'll arrange a replacement at no extra cost."
   },
   "product": {
-    "securityDepositNote": "€{{amount}} refundable security deposit — collected at delivery, returned when the equipment is picked up.",
-    "securityDepositShort": "€{{amount}} refundable security deposit (collected at delivery, not included above)",
-    "maxRentalNudge": "Need longer than 30 days? Message us on WhatsApp for a monthly rate."
+    "securityDepositNote": "€{{amount}} refundable deposit — held on your card (not charged) and released after pick-up.",
+    "maxRentalNudge": "Need longer than 30 days? Message us on WhatsApp for a monthly rate.",
+    "feeSundayDelivery": "Sunday delivery +€{{amount}}",
+    "feeSundayCollection": "Sunday collection +€{{amount}}",
+    "feeNone": "No extra fees for these dates",
+    "samePriceUpTo": "€{{price}} — same price for up to {{max}} days",
+    "samePriceRange": "€{{price}} — same price for {{min}}–{{max}} days",
+    "deliveryAtCheckout": "+ delivery, chosen at checkout",
+    "selectDates": "Select dates",
+    "rentNow": "Rent now",
+    "pickDatesFirst": "Pick your dates first",
+    "cardFromPrice": "from €{{price}} for 1–3 days"
   },
   "chat": {
     "notice": "AI-assisted chat. Conversations are stored to improve our service — please don't share medical details.",
