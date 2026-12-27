@@ -45,8 +45,10 @@ function markTeaserSeen() {
  * the bar's measured height (.floating-launcher in index.css and
  * useMobileStickyBar), so it never covers Rent Now / Add to Cart; on desktop it
  * is at bottom-6. On phones the "Ask us" label collapses to a round icon after
- * the first scroll or 5 s. Not shown on /checkout at all: a payment flow gets a
- * plain WhatsApp text link under the form instead (Checkout.tsx).
+ * the first scroll or 5 s. On /checkout they are hidden on phones only (a
+ * max-md:hidden wrapper; desktop keeps them exactly as before): the phone
+ * checkout gets a plain WhatsApp text link under the pay button instead, which
+ * all sizes show (Checkout.tsx).
  * Nothing is rendered off-screen — the teaser and panel mount and unmount rather
  * than being parked outside the viewport with a transform, which is the mistake
  * that made every page pan sideways at 390px (docs §11, Sep 16).
@@ -59,8 +61,8 @@ const ChatLauncher = () => {
   const [collapsed, setCollapsed] = useState(false);
   const launcherRef = useRef<HTMLButtonElement>(null);
 
-  // Checkout is a payment flow: no floating buttons and no promotional bubble.
-  // One path for both languages (the language is not in the URL).
+  // Checkout is a payment flow: never a promotional bubble, and on phones no
+  // floating buttons either. One path for both languages (not in the URL).
   const onCheckout = pathname.startsWith("/checkout");
   const suppressTeaser = onCheckout;
 
@@ -108,10 +110,7 @@ const ChatLauncher = () => {
     launcherRef.current?.focus();
   };
 
-  if (onCheckout) return null;
-  if (panelOpen) return <ChatPanel onClose={closePanel} />;
-
-  return (
+  const content = panelOpen ? <ChatPanel onClose={closePanel} /> : (
     <>
       {teaserOpen && (
         /* Deliberately NOT role="alert"/aria-live: an unprompted promotional
@@ -198,6 +197,12 @@ const ChatLauncher = () => {
       </div>
     </>
   );
+
+  // Phones on checkout: hidden (display:none also hides the fixed children).
+  // Desktop checkout: rendered exactly as on every other page. The wrapper is
+  // always there, only its class changes, so moving to or from /checkout never
+  // remounts an open chat panel. It has no box of its own (children are fixed).
+  return <div className={onCheckout ? "max-md:hidden" : undefined}>{content}</div>;
 };
 
 export default ChatLauncher;
