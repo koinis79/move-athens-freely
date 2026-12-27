@@ -19,9 +19,11 @@
 -- Oct 29, 2026 (later): SERVER-SIDE num_days. Each item is priced from its
 --   own start_date/end_date (sent by Checkout/NewBookingModal since PR #5),
 --   never from the client's num_days, which must match the computed value.
---   Items without dates (old cached frontend) fall back to the booking span
---   and log a WARNING; that fallback is removed one week after PR #5 ships.
 --   Migration: supabase/migrations/20261029120000_server_side_num_days.sql
+-- Dec 27, 2026: removed the no-dates fallback (step 3 of 3). An item without
+--   both start_date and end_date is now rejected with 'Each item needs a start
+--   and end date'. Migration:
+--   supabase/migrations/20261227000000_remove_num_days_fallback.sql
 
 CREATE OR REPLACE FUNCTION public.create_booking(
   p_booking_number text,
@@ -164,39 +166,32 @@ BEGIN
     v_item_qty    := (v_item->>'quantity')::INTEGER;
     v_client_days := (v_item->>'num_days')::INTEGER;
 
-    IF v_item->>'start_date' IS NOT NULL OR v_item->>'end_date' IS NOT NULL THEN
-      IF v_item->>'start_date' IS NULL OR v_item->>'end_date' IS NULL THEN
-        RAISE EXCEPTION 'Item dates incomplete: both start_date and end_date are required';
-      END IF;
-      v_item_start := (v_item->>'start_date')::DATE;
-      v_item_end   := (v_item->>'end_date')::DATE;
-      v_item_span  := v_item_end - v_item_start;
-
-      IF v_item_span < 0 THEN
-        RAISE EXCEPTION 'Item end date cannot be before its start date';
-      END IF;
-      -- Same cap and admin exemption as the booking-level check in step 0.
-      IF v_item_span > 30 AND NOT public.is_admin() THEN
-        RAISE EXCEPTION 'Rental too long: % days exceeds the 30-day maximum. Contact us on WhatsApp for a monthly rate.',
-          v_item_span;
-      END IF;
-      IF v_item_start < p_rental_start OR v_item_end > p_rental_end THEN
-        RAISE EXCEPTION 'Item dates % to % lie outside the booking % to %',
-          v_item_start, v_item_end, p_rental_start, p_rental_end;
-      END IF;
-
-      -- Exclusive count, floored at 1: identical to the frontend's
-      -- Math.max(1, differenceInDays(end, start)) in Checkout/NewBookingModal.
-      v_item_days := GREATEST(1, v_item_span);
-    ELSE
-      -- FALLBACK for an old cached frontend that sends no item dates. Remove
-      -- one week after PR #5 is deployed (step 3). The item must then span the
-      -- whole booking, so a short forged num_days is still rejected below; the
-      -- only cost is that an old mixed-date cart is rejected, never underpriced.
-      v_item_days := GREATEST(1, p_rental_end - p_rental_start);
-      RAISE WARNING 'create_booking %: item % has no start_date/end_date (old frontend?) - priced on the booking span (% days)',
-        p_booking_number, v_item->>'equipment_id', v_item_days;
+    -- Every item must carry both dates (step 3: the no-dates fallback for old
+    -- cached frontends is gone). Pricing on the booking span instead would
+    -- let a mixed cart be priced on the envelope.
+    IF v_item->>'start_date' IS NULL OR v_item->>'end_date' IS NULL THEN
+      RAISE EXCEPTION 'Each item needs a start and end date';
     END IF;
+    v_item_start := (v_item->>'start_date')::DATE;
+    v_item_end   := (v_item->>'end_date')::DATE;
+    v_item_span  := v_item_end - v_item_start;
+
+    IF v_item_span < 0 THEN
+      RAISE EXCEPTION 'Item end date cannot be before its start date';
+    END IF;
+    -- Same cap and admin exemption as the booking-level check in step 0.
+    IF v_item_span > 30 AND NOT public.is_admin() THEN
+      RAISE EXCEPTION 'Rental too long: % days exceeds the 30-day maximum. Contact us on WhatsApp for a monthly rate.',
+        v_item_span;
+    END IF;
+    IF v_item_start < p_rental_start OR v_item_end > p_rental_end THEN
+      RAISE EXCEPTION 'Item dates % to % lie outside the booking % to %',
+        v_item_start, v_item_end, p_rental_start, p_rental_end;
+    END IF;
+
+    -- Exclusive count, floored at 1: identical to the frontend's
+    -- Math.max(1, differenceInDays(end, start)) in Checkout/NewBookingModal.
+    v_item_days := GREATEST(1, v_item_span);
 
     IF v_client_days IS DISTINCT FROM v_item_days THEN
       RAISE EXCEPTION 'Rental length mismatch: item % is % days, got %',
