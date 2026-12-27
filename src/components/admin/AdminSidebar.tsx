@@ -5,6 +5,7 @@ import {
 import { NavLink } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { CHATS_CHANGED_EVENT } from "@/lib/adminEvents";
 
 interface AdminSidebarProps {
   collapsed: boolean;
@@ -66,7 +67,11 @@ const AdminSidebar = ({ collapsed, mobileOpen, onToggle, onMobileClose }: AdminS
     }
     loadStats();
     const interval = setInterval(loadStats, 60000);
-    return () => clearInterval(interval);
+    window.addEventListener(CHATS_CHANGED_EVENT, loadStats);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener(CHATS_CHANGED_EVENT, loadStats);
+    };
   }, []);
 
   const renderNav = (mobile = false) => (
