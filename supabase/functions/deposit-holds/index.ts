@@ -116,6 +116,21 @@ async function emailAdmin(subject: string, text: string) {
   }
 }
 
+/** Cancels the hold. If the cancel fails but Stripe reports the PaymentIntent
+ *  as already "canceled" (cancelled in the dashboard, or the auth lapsed),
+ *  nothing is held any more, so that counts as released. Any other failure,
+ *  or a failure to check, rethrows the original error. */
+async function releaseHold(stripe: Stripe, intentId: string): Promise<void> {
+  try {
+    await stripe.paymentIntents.cancel(intentId);
+  } catch (e) {
+    let status: string | null = null;
+    try { status = (await stripe.paymentIntents.retrieve(intentId)).status; } catch { /* fall through */ }
+    if (status === "canceled") return;
+    throw e;
+  }
+}
+
 Deno.serve(async (req) => {
   const alertTest = await alertTestResponse(req);
   if (alertTest) return alertTest;
@@ -142,8 +157,8 @@ Deno.serve(async (req) => {
     }
     try {
       if (action === "release") {
-        await stripe.paymentIntents.cancel(b.deposit_hold_intent_id);
-        await supabase.from("bookings").update({ deposit_hold_status: "released" }).eq("id", b.id);
+        await releaseHold(stripe, b.deposit_hold_intent_id);
+        await supabase.from("bookings").update({ deposit_hold_status: "released", deposit_hold_error: null }).eq("id", b.id);
         return json({ ok: true, booking: b.booking_number, released: Number(b.deposit_amount) });
       }
       const amt = body.amount ? Math.round(body.amount * 100) : undefined;
@@ -213,12 +228,12 @@ Deno.serve(async (req) => {
 
   for (const b of toRelease ?? []) {
     try {
-      await stripe.paymentIntents.cancel(b.deposit_hold_intent_id!);
-      await supabase.from("bookings").update({ deposit_hold_status: "released" }).eq("id", b.id);
+      await releaseHold(stripe, b.deposit_hold_intent_id!);
+      await supabase.from("bookings").update({ deposit_hold_status: "released", deposit_hold_error: null }).eq("id", b.id);
       log.push(`RELEASED ${b.booking_number}`);
     } catch (e) {
       const msg = (e as Error).message;
-      // Already expired/cancelled on Stripe's side → nothing is held any more.
+      // Real failure (already-canceled intents are handled in releaseHold).
       await supabase.from("bookings").update({ deposit_hold_status: "expired", deposit_hold_error: msg }).eq("id", b.id);
       log.push(`RELEASE-ERR ${b.booking_number}: ${msg}`);
       await logAppError(`Deposit release failed (marked expired): ${msg}`, { booking_number: b.booking_number }, "warning");
