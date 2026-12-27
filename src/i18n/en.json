@@ -185,6 +185,7 @@
     "specialLabel": "Special Instructions (optional)",
     "specialPlaceholder": "e.g. step-free access, narrow doorways — no diagnosis needed",
     "healthConsent": "I explicitly consent to KOINIS IKE processing this information solely to arrange and fulfil my rental.",
-    "healthConsentRequired": "Please tick the consent box, or clear the special instructions field."
+    "healthConsentRequired": "Please tick the consent box, or clear the special instructions field.",
+    "waQuestions": "Questions? Message us on WhatsApp"
   }
 }
