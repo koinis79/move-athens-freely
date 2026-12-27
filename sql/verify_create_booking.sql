@@ -1,7 +1,7 @@
 -- Verify the LIVE create_booking contains every price/guard layer.
 -- Run after applying supabase/migrations/20261029000000_merge_create_booking.sql,
 -- and before any future change to the RPC. Every column must be true
--- (11 columns since the server-side num_days change).
+-- (12 columns since the num_days fallback was removed, 27 Dec 2026).
 --
 -- History: on 14 Oct 2026 two DB-only migrations rewrote create_booking from an
 -- old base and silently dropped the Sunday collection surcharge and the 30-day
@@ -25,5 +25,10 @@ SELECT
   -- the client's num_days only cross-checked, booking_items stores computed days.
   def LIKE '%v_item_span  := v_item_end - v_item_start%'          AS item_date_pricing,
   def LIKE '%IF v_client_days IS DISTINCT FROM v_item_days THEN%' AS num_days_mismatch_guard,
-  def LIKE '%v_item_days := v_days_arr[v_idx]%'                   AS stores_computed_days
+  def LIKE '%v_item_days := v_days_arr[v_idx]%'                   AS stores_computed_days,
+  -- Step 3 (27 Dec 2026): items without both dates are rejected; the old
+  -- fallback that priced them on the booking span must be gone.
+  (def LIKE '%Each item needs a start and end date%'
+   AND def NOT LIKE '%v_item_days := GREATEST(1, p_rental_end - p_rental_start)%'
+   AND def NOT LIKE '%has no start_date/end_date%')                AS no_dates_fallback_removed
 FROM f;
