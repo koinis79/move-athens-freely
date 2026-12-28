@@ -92,6 +92,13 @@ function formatDate(dateStr: string): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
+/** Today's date in Athens as YYYY-MM-DD, comparable with rental_end. */
+function athensToday(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Athens", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+}
+
 Deno.serve(async (req: Request) => {
   const alertTest = await alertTestResponse(req);
   if (alertTest) return alertTest;
@@ -133,7 +140,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: booking, error: fetchErr } = await supabase
     .from("bookings")
-    .select("id, booking_number, customer_name, customer_email, rental_start, rental_end, review_requested_at")
+    .select("id, booking_number, status, customer_name, customer_email, rental_start, rental_end, review_requested_at")
     .eq("id", booking_id)
     .single();
 
@@ -149,6 +156,16 @@ Deno.serve(async (req: Request) => {
   if (booking.review_requested_at) {
     return new Response(
       JSON.stringify({ error: "Review request already sent", sent_at: booking.review_requested_at }),
+      { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  }
+
+  // Only for completed bookings whose rental has ended (rental_end today or
+  // earlier, Athens date). An early "Completed" sends nothing: the
+  // review-request-daily cron job calls again on/after rental_end.
+  if (booking.status !== "completed" || booking.rental_end > athensToday()) {
+    return new Response(
+      JSON.stringify({ error: "Review request not due", status: booking.status, rental_end: booking.rental_end }),
       { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

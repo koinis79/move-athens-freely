@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import type { AdminBooking } from "@/hooks/useAdminBookings";
+import StatusChangeDialog, { type PendingStatusChange } from "@/components/admin/StatusChangeDialog";
+import { needsStatusConfirmation, requestReviewEmail } from "@/lib/bookingStatus";
 
 const statusConfig: Record<string, { label: string; cls: string }> = {
   pending:   { label: "Pending",   cls: "bg-amber-100 text-amber-800 border-amber-200" },
@@ -45,6 +47,7 @@ interface Props {
 
 const BookingSlideOver = ({ booking, onClose }: Props) => {
   const [newNote, setNewNote] = useState("");
+  const [statusConfirm, setStatusConfirm] = useState<PendingStatusChange | null>(null);
 
   if (!booking) return null;
 
@@ -59,7 +62,13 @@ const BookingSlideOver = ({ booking, onClose }: Props) => {
   const bookedSlug = b.delivery_zones?.slug ?? null;
   const zoneMismatch = !!detectedSlug && !!bookedSlug && detectedSlug !== bookedSlug;
 
-  const handleStatusUpdate = async (newStatus: string) => {
+  // "completed" and "cancelled" ask first; other statuses are saved straight away.
+  const handleStatusUpdate = (newStatus: string) => {
+    if (needsStatusConfirmation(newStatus)) setStatusConfirm({ booking: b, status: newStatus });
+    else applyStatus(newStatus);
+  };
+
+  const applyStatus = async (newStatus: string) => {
     const { error } = await supabase
       .from("bookings")
       .update({ status: newStatus })
@@ -69,6 +78,11 @@ const BookingSlideOver = ({ booking, onClose }: Props) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });
     } else {
       toast({ title: "Status updated", description: `Booking ${b.booking_number} → ${newStatus}` });
+      if (newStatus === "completed" && b.status !== "completed") {
+        requestReviewEmail(b).then((sent) => {
+          if (sent) toast({ title: "Review request sent to customer ⭐" });
+        });
+      }
       onClose();
     }
   };
@@ -254,6 +268,15 @@ const BookingSlideOver = ({ booking, onClose }: Props) => {
             </Button>
           )}
         </div>
+
+        <StatusChangeDialog
+          change={statusConfirm}
+          onDismiss={() => setStatusConfirm(null)}
+          onConfirm={({ status }) => {
+            setStatusConfirm(null);
+            applyStatus(status);
+          }}
+        />
       </SheetContent>
     </Sheet>
   );

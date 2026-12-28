@@ -4,6 +4,7 @@ import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import BookingsCalendar from "./BookingsCalendar";
 import NewBookingModal from "@/components/admin/NewBookingModal";
+import StatusChangeDialog, { type PendingStatusChange } from "@/components/admin/StatusChangeDialog";
 import {
   Archive,
   ArchiveRestore,
@@ -30,6 +31,7 @@ import {
 } from "lucide-react";
 import { detectZoneFromAddress } from "@/lib/deliveryZoneDetect";
 import { isTestBooking, effectiveReceived, paymentChannel } from "@/lib/accounting";
+import { needsStatusConfirmation, requestReviewEmail } from "@/lib/bookingStatus";
 
 interface BookingItem {
   quantity: number;
@@ -66,6 +68,8 @@ interface Booking {
   internal_notes: string | null;
   is_archived: boolean;
   review_requested_at: string | null;
+  deposit_amount: number | null;
+  deposit_hold_status: string | null;
   created_at: string;
   delivery_zones: { name_en: string; slug: string } | null;
   booking_items: BookingItem[];
@@ -157,7 +161,7 @@ export default function BookingsNew() {
   const [bulkArchiveConfirm, setBulkArchiveConfirm] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [archiveConfirm, setArchiveConfirm] = useState<Booking | null>(null);
-  const [cancelConfirm, setCancelConfirm] = useState<Booking | null>(null);
+  const [statusConfirm, setStatusConfirm] = useState<PendingStatusChange | null>(null);
   const [newBookingOpen, setNewBookingOpen] = useState(false);
   const [paymentLinkLoadingId, setPaymentLinkLoadingId] = useState<string | null>(null);
   const [sortField, setSortField] = useState<"created_at" | "rental_start">("created_at");
@@ -176,6 +180,7 @@ export default function BookingsNew() {
         delivery_address, delivery_notes, delivery_time_slot, rental_start, rental_end,
         total_amount, amount_paid, amount_due, payment_type, stripe_payment_intent_id,
         payment_status, status, internal_notes, is_archived, review_requested_at, created_at,
+        deposit_amount, deposit_hold_status,
         delivery_zones ( name_en, slug ),
         booking_items ( quantity, num_days, subtotal, equipment ( name_en ) )
       `)
@@ -226,7 +231,18 @@ export default function BookingsNew() {
   }, [selected?.id, selected?.status]);
 
 
-  async function updateStatus(id: string, status: string, successMsg?: string) {
+  // Every status button goes through here. "completed" and "cancelled" open the
+  // confirmation dialog; everything else is saved straight away.
+  function updateStatus(b: Booking, status: string, successMsg?: string) {
+    if (needsStatusConfirmation(status)) {
+      setOpenMenuId(null);
+      setStatusConfirm({ booking: b, status });
+      return;
+    }
+    applyStatus(b.id, status, successMsg);
+  }
+
+  async function applyStatus(id: string, status: string, successMsg?: string) {
     // Capture pre-update booking so we can decide whether to send review request
     const prev = bookings.find((b) => b.id === id);
 
@@ -237,34 +253,12 @@ export default function BookingsNew() {
     }
     toast({ title: successMsg ?? `Status: ${status.replace(/_/g, " ")}` });
 
-    // Fire-and-forget review request when transitioning into "completed"
-    // only if a review hasn't already been requested.
-    if (status === "completed" && prev && prev.status !== "completed" && !prev.review_requested_at) {
-      const internalKey = import.meta.env.VITE_INTERNAL_API_KEY;
-      if (internalKey) {
-        fetch(
-          "https://lmgpuqgwkiapgpdsxvmb.supabase.co/functions/v1/send-review-request",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": `Bearer ${internalKey}`,
-            },
-            body: JSON.stringify({ booking_id: prev.id }),
-          }
-        )
-          .then(async (res) => {
-            if (res.ok) {
-              toast({ title: "Review request sent to customer \u2b50" });
-            } else {
-              const err = await res.json().catch(() => ({}));
-              console.warn("Review request failed:", err);
-            }
-          })
-          .catch((err) => console.warn("Review request fetch failed:", err));
-      } else {
-        console.warn("VITE_INTERNAL_API_KEY not set \u2014 review request skipped");
-      }
+    // Fire-and-forget review request when transitioning into "completed".
+    // Before rental_end this sends nothing; the daily cron job does it later.
+    if (status === "completed" && prev && prev.status !== "completed") {
+      requestReviewEmail(prev).then((sent) => {
+        if (sent) toast({ title: "Review request sent to customer \u2b50" });
+      });
     }
 
     await fetchBookings();
@@ -362,12 +356,6 @@ export default function BookingsNew() {
     setSelected(null);
     setOpenMenuId(null);
     setArchiveConfirm(null);
-  }
-
-  async function cancelBooking(id: string) {
-    await updateStatus(id, "cancelled", "Booking cancelled");
-    setCancelConfirm(null);
-    setSelected((prev) => (prev && prev.id === id ? { ...prev, status: "cancelled" } : prev));
   }
 
   function toggleSelect(id: string) {
@@ -1010,7 +998,7 @@ export default function BookingsNew() {
                 <div className="border-t border-gray-100 px-4 py-2.5">
                   <button
                     type="button"
-                    onClick={() => updateStatus(b.id, nxt)}
+                    onClick={() => updateStatus(b, nxt)}
                     className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 active:bg-blue-200 min-h-[44px]"
                   >
                     <ArrowRight className="h-4 w-4" /> {nxtLabel}
@@ -1120,7 +1108,7 @@ export default function BookingsNew() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              updateStatus(b.id, nxt);
+                              updateStatus(b, nxt);
                             }}
                             title={`Advance to ${nxtLabel}`}
                             className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
@@ -1162,7 +1150,7 @@ export default function BookingsNew() {
                                 <button
                                   key={s}
                                   type="button"
-                                  onClick={() => updateStatus(b.id, s)}
+                                  onClick={() => updateStatus(b, s)}
                                   className="w-full text-left px-3 py-1.5 text-sm hover:bg-gray-100 capitalize"
                                 >
                                   {s.replace(/_/g, " ")}
@@ -1189,8 +1177,7 @@ export default function BookingsNew() {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setCancelConfirm(b);
-                                      setOpenMenuId(null);
+                                      updateStatus(b, "cancelled");
                                     }}
                                     className="w-full text-left px-3 py-1.5 text-sm hover:bg-gray-100 flex items-center gap-2 text-red-600"
                                   >
@@ -1337,7 +1324,7 @@ export default function BookingsNew() {
                   {(selected.status === "pending" || selected.status === "confirmed") && (
                     <button
                       type="button"
-                      onClick={() => updateStatus(selected.id, "delivered", "Marked as delivered")}
+                      onClick={() => updateStatus(selected, "delivered", "Marked as delivered")}
                       className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold py-3 rounded-lg transition-colors min-h-[44px]"
                     >
                       <Truck className="h-4 w-4" /> Mark Delivered
@@ -1347,7 +1334,7 @@ export default function BookingsNew() {
                   {selected.status === "delivered" && (
                     <button
                       type="button"
-                      onClick={() => updateStatus(selected.id, "completed", "Marked as completed")}
+                      onClick={() => updateStatus(selected, "completed", "Marked as completed")}
                       className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition-colors min-h-[44px]"
                     >
                       <CheckCircle2 className="h-4 w-4" /> Mark Completed
@@ -1358,7 +1345,7 @@ export default function BookingsNew() {
                   {selected.status === "pending" && (
                     <button
                       type="button"
-                      onClick={() => updateStatus(selected.id, "confirmed", "Booking confirmed")}
+                      onClick={() => updateStatus(selected, "confirmed", "Booking confirmed")}
                       className="w-full flex items-center justify-center gap-2 bg-white hover:bg-gray-50 text-blue-700 border border-blue-200 font-semibold py-3 md:py-2.5 rounded-lg transition-colors min-h-[44px]"
                     >
                       <Check className="h-4 w-4" /> Just Confirm (no delivery yet)
@@ -1380,7 +1367,7 @@ export default function BookingsNew() {
                   {selected.status !== "cancelled" && selected.status !== "completed" && (
                     <button
                       type="button"
-                      onClick={() => setCancelConfirm(selected)}
+                      onClick={() => updateStatus(selected, "cancelled")}
                       className="w-full flex items-center justify-center gap-2 bg-white hover:bg-red-50 text-red-600 border border-red-200 font-semibold py-3 md:py-2.5 rounded-lg transition-colors min-h-[44px]"
                     >
                       <XIcon className="h-4 w-4" /> Cancel Booking
@@ -1651,39 +1638,15 @@ export default function BookingsNew() {
         </div>
       )}
 
-      {/* Cancel confirmation modal */}
-      {cancelConfirm && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 flex items-center justify-center p-4"
-          onClick={() => setCancelConfirm(null)}
-        >
-          <div
-            className="bg-white rounded-lg shadow-xl max-w-sm w-full p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-lg font-semibold">Cancel this booking?</h3>
-            <p className="text-sm text-gray-600 mt-2">
-              <span className="font-mono">{cancelConfirm.booking_number}</span> will be marked as cancelled. This cannot be undone.
-            </p>
-            <div className="mt-5 flex gap-2 justify-end">
-              <button
-                type="button"
-                onClick={() => setCancelConfirm(null)}
-                className="px-4 py-2 text-sm rounded-md border border-gray-300 hover:bg-gray-50"
-              >
-                Keep Booking
-              </button>
-              <button
-                type="button"
-                onClick={() => cancelBooking(cancelConfirm.id)}
-                className="px-4 py-2 text-sm rounded-md bg-red-600 text-white hover:bg-red-700"
-              >
-                Yes, Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Confirmation before completed / cancelled */}
+      <StatusChangeDialog
+        change={statusConfirm}
+        onDismiss={() => setStatusConfirm(null)}
+        onConfirm={({ booking, status }) => {
+          setStatusConfirm(null);
+          applyStatus(booking.id, status, status === "completed" ? "Marked as completed" : "Booking cancelled");
+        }}
+      />
     </div>
   );
 }
