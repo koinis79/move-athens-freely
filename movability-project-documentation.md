@@ -37,7 +37,7 @@
 
 10. **Browser-called edge functions: CORS/OPTIONS handled BEFORE auth**, corsHeaders on the 401 (else opaque "network error"). Copy the send-review-request pattern.
 
-11. **`INTERNAL_API_KEY` identical everywhere (~5 places):** Supabase Edge Secrets, Vercel `VITE_INTERNAL_API_KEY`, the pg_cron job SQL, scripts. Never `SUPABASE_`-prefixed secrets for function/cron auth. pg_cron: verify the key placeholder was replaced; "succeeded" only means the HTTP request was sent.
+11. **`INTERNAL_API_KEY` lives in exactly two places, with the same value:** Supabase Edge Secrets and Vault (`internal_api_key`, read by pg_cron). **Never in Vercel, a `VITE_` variable or `src/`** — those are public (it was exposed in the bundle until PR `fix/remove-public-internal-key`). Never `SUPABASE_`-prefixed secrets for function/cron auth. pg_cron: verify the key placeholder was replaced; "succeeded" only means the HTTP request was sent.
 
 12. **Edge functions do NOT deploy from git** — manual redeploy, then VERIFY the deployed code contains your change.
 
@@ -119,7 +119,7 @@ pg_cron daily 15:00 UTC (review-request-daily) → send-review-request for compl
 pg_cron 08:30 Athens → send-daily-digest (deliveries/pickups/tomorrow/pending + unread inquiries)
 Admin/system: booking abandoned 2h-7d, no payment → send-abandoned-cart-email (hourly cron, jobid 6, Vault-backed auth)
 ```
-All INTERNAL_API_KEY auth. Browser-called functions: CORS-before-auth + JWT-verification OFF. Bodies: review `{booking_id}` · confirmation `{booking_number}` · contact-notification direct payload · digest `{}` · abandoned-cart `{booking_id}`.
+**Auth:** internal key only: deposit-holds, send-daily-digest, send-abandoned-cart-email, send-error-alerts, weekly-schedule-email · internal key or admin session token: send-review-request, send-booking-confirmation · public with validation + rate limit: send-contact-notification. Browser-called functions: CORS-before-auth + JWT-verification OFF. Bodies: review `{booking_id}` · confirmation `{booking_number}` · contact-notification direct payload · digest `{}` · abandoned-cart `{booking_id}`.
 7 functions deployed: create-checkout-session · stripe-webhook · send-booking-confirmation · send-review-request · send-daily-digest · send-contact-notification · **send-abandoned-cart-email**.
 Digest cron `30 5 * * *` (=08:30 Athens summer), jobid 3. **Late Oct → `30 6 * * *`.**
 **Abandoned-cart cron** `0 * * * *` (hourly), **jobid 6, live + tested Aug 6** (MOV-CCD731E344). Warm, low-pressure recovery email from `hello@movability.gr`: booking summary (equipment/dates/total) + a **fresh** Stripe payment link (mints a new checkout session — the original session URL expires ~24h, so old carts need a new one) + reply/WhatsApp option. Dedup via `bookings.abandoned_email_sent_at`. Only touches rows with `stripe_session_id IS NOT NULL` (real checkout attempts) — never manual/store/WhatsApp/partner entries. **Auth is Vault-backed** — INTERNAL_API_KEY stored as vault secret `internal_api_key`, pulled per-run via `vault.decrypted_secrets`, so no plaintext key sits in the cron command (unlike the digest cron; see lesson 16). ⚠️ The committed `sql/abandoned_cart_cron.sql` still shows the earlier plaintext-placeholder approach — update it to the Vault pattern in a follow-up.
@@ -294,7 +294,7 @@ WhatsApp ask AFTER rental ends, name+equipment personalized, "family business" w
   ⚠️ **Price staleness is the project-specific hazard in C/D/E:** they bake a price into static HTML at build time. The client re-fetches and self-corrects on hydration, but a crawler — or a fast screenshot — can see a stale price. Given lesson 1, treat that as signing up for a **fourth price layer** that needs a deploy hook on equipment changes.
   ✅ **Dead constraint, do not re-raise:** the original Sep 25 comparison warned that Next.js (E) would break the Lovable workflow. **Lovable was retired the same day (§3/§14)** — that objection no longer applies and must not hold back a future SSR/Next.js decision.
   **Recommendation: A + B.** Measure while shipping the cheap, high-certainty win (link previews). Revisit C only if GSC still shows weak product-page indexing after the sitemap is crawled. Skip D/E unless the site grows well past its current 44 URLs.
-- [ ] **Migrate the digest cron (jobid 3) to Supabase Vault**, same pattern as the new abandoned-cart cron — also serves as key rotation once done (generate a fresh key, store it in Vault, retire the old plaintext one from cron + Edge Secrets + Vercel `VITE_INTERNAL_API_KEY`).
+- [ ] **Migrate the digest cron (jobid 3) to Supabase Vault**, same pattern as the new abandoned-cart cron — also serves as key rotation once done (generate a fresh key, store it in Vault, retire the old plaintext one from cron + Edge Secrets).
 - [ ] **Rejected-bookings alert** (create_booking "Price mismatch" → email info@koinis.gr) — HIGH VALUE, now #2 behind the completed abandoned-cart email.
 - [ ] **booking_source field** on admin bookings — confirmed Aug 6 the column doesn't exist; currently inferring channel via `stripe_session_id` presence as a workaround.
 - [ ] **Message Sameh Adly** (3 duplicate pending attempts, €720 total, same Glyfada address typed 3 ways — likely a confused repeat booking attempt, not 3 real orders).

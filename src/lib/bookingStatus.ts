@@ -2,6 +2,8 @@
 // "completed" and "cancelled" both make the hourly deposit-holds job release the
 // security deposit hold, and "completed" also triggers the review request email.
 
+import { callAdminFunction } from "@/lib/edgeFunctions";
+
 /** Statuses that need a confirmation before they are saved. */
 export function needsStatusConfirmation(status: string): status is "completed" | "cancelled" {
   return status === "completed" || status === "cancelled";
@@ -71,20 +73,8 @@ export async function requestReviewEmail(
 ): Promise<boolean> {
   if (b.review_requested_at || !rentalHasEnded(b.rental_end)) return false;
 
-  const internalKey = import.meta.env.VITE_INTERNAL_API_KEY;
-  if (!internalKey) {
-    console.warn("VITE_INTERNAL_API_KEY not set — review request left to the daily job");
-    return false;
-  }
   try {
-    const res = await fetch(
-      "https://lmgpuqgwkiapgpdsxvmb.supabase.co/functions/v1/send-review-request",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${internalKey}` },
-        body: JSON.stringify({ booking_id: b.id }),
-      },
-    );
+    const res = await callAdminFunction("send-review-request", { booking_id: b.id });
     if (!res.ok) console.warn("Review request failed:", await res.json().catch(() => ({})));
     return res.ok;
   } catch (err) {

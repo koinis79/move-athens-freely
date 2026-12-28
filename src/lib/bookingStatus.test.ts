@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { auth: { getSession: () => Promise.resolve({ data: { session: { access_token: "admin-token" } } }) } },
+}));
+
 import { athensToday, describeStatusChange, needsStatusConfirmation, requestReviewEmail } from "./bookingStatus";
 
 const booking = {
@@ -45,12 +50,10 @@ describe("requestReviewEmail", () => {
   const fetchMock = vi.fn();
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.stubEnv("VITE_INTERNAL_API_KEY", "test-key");
     vi.stubGlobal("fetch", fetchMock.mockReset().mockResolvedValue({ ok: true }));
   });
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -64,6 +67,7 @@ describe("requestReviewEmail", () => {
     vi.setSystemTime(new Date("2027-01-02T10:00:00Z"));
     expect(await requestReviewEmail(booking)).toBe(true);
     expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer admin-token");
   });
 
   it("never sends twice", async () => {

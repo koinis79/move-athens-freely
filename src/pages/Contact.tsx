@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { notifyInquiry } from "@/lib/edgeFunctions";
 
 /* ── Form schema ────────────────────────────────────────── */
 const contactSchema = z.object({
@@ -164,14 +165,7 @@ const Contact = () => {
     setSubmitted(true);
 
     // Non-blocking notification email — pass payload directly (RLS blocks .select("id") for anon)
-    fetch(`https://lmgpuqgwkiapgpdsxvmb.supabase.co/functions/v1/send-contact-notification`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${import.meta.env.VITE_INTERNAL_API_KEY}`,
-      },
-      body: JSON.stringify({ name, email, phone, subject, message, source: "contact_form" }),
-    }).catch(console.error);
+    void notifyInquiry({ name, email, phone, subject, message, source: "contact_form" });
   };
 
   return (

@@ -265,6 +265,35 @@ function buildAdminHtml(b: Booking): string {
 </body></html>`;
 }
 
+/* ── Auth: INTERNAL_API_KEY or an admin's session token ──────────────────────
+ * Same block in send-review-request and send-booking-confirmation; keep the
+ * copies in sync. Server-to-server callers (cron, stripe-webhook) send the
+ * internal key. The admin site sends the logged-in user's access token, which
+ * is verified by Supabase Auth and must belong to a profile with role 'admin'
+ * (same rule as is_admin()). The public anon key is not a user token: refused.
+ */
+async function isInternalOrAdmin(req: Request): Promise<boolean> {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token) return false;
+
+  const internalKey = Deno.env.get("INTERNAL_API_KEY");
+  if (internalKey && token === internalKey) return true;
+  if (token.split(".").length !== 3) return false; // not a JWT
+
+  const authClient = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+  const { data, error } = await authClient.auth.getUser(token);
+  if (error || !data?.user) return false;
+
+  const { data: profile } = await authClient
+    .from("profiles").select("role").eq("id", data.user.id).maybeSingle();
+  return profile?.role === "admin";
+}
+/* ── end auth ───────────────────────────────────────────────────────────────── */
+
 Deno.serve(async (req) => {
   const alertTest = await alertTestResponse(req);
   if (alertTest) return alertTest;
@@ -274,9 +303,7 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  const INTERNAL_API_KEY = Deno.env.get("INTERNAL_API_KEY")!;
-  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!token || token !== INTERNAL_API_KEY) {
+  if (!(await isInternalOrAdmin(req))) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
