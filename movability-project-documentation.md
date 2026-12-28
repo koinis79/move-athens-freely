@@ -113,7 +113,8 @@ Both are DELIVERY-only (store pickup = €0 always). **A Sunday→Sunday rental 
 ```
 Stripe checkout → stripe-webhook → send-booking-confirmation (customer + admin)
 Admin New Booking → send-booking-confirmation (checkbox, default ON)
-Admin "Completed" → send-review-request
+Admin "Completed" (asks for confirmation) → send-review-request, only if rental_end is today or earlier
+pg_cron daily 15:00 UTC (review-request-daily) → send-review-request for completed bookings on/after rental_end (max 14 days) with review_requested_at empty
 /contact + /partners → contact_inquiries + send-contact-notification → info@koinis.gr
 pg_cron 08:30 Athens → send-daily-digest (deliveries/pickups/tomorrow/pending + unread inquiries)
 Admin/system: booking abandoned 2h-7d, no payment → send-abandoned-cart-email (hourly cron, jobid 6, Vault-backed auth)

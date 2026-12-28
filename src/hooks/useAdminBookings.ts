@@ -26,6 +26,9 @@ export interface AdminBooking {
   is_archived: boolean;
   stripe_payment_intent_id: string | null;
   internal_notes: string | null;
+  deposit_amount: number | null;
+  deposit_hold_status: string | null;
+  review_requested_at: string | null;
   created_at: string;
   updated_at: string;
   delivery_zones: { slug: string; name_en: string } | null;
@@ -89,7 +92,7 @@ export function useAdminBookings(filters?: Filters) {
       setError(err.message);
       toast({ title: "Error loading bookings", description: err.message, variant: "destructive" });
     } else {
-      setBookings((data as AdminBooking[]) ?? []);
+      setBookings((data as unknown as AdminBooking[]) ?? []);
     }
     setLoading(false);
   }, [filters?.search, filters?.status, filters?.dateFrom?.getTime(), filters?.dateTo?.getTime()]);
@@ -98,20 +101,5 @@ export function useAdminBookings(filters?: Filters) {
     fetchBookings();
   }, [fetchBookings]);
 
-  const updateBookingStatus = async (bookingId: string, newStatus: string) => {
-    const { error: err } = await supabase
-      .from("bookings")
-      .update({ status: newStatus })
-      .eq("id", bookingId);
-
-    if (err) {
-      toast({ title: "Error updating status", description: err.message, variant: "destructive" });
-      return false;
-    }
-    toast({ title: "Status updated", description: `Booking status changed to ${newStatus}` });
-    await fetchBookings();
-    return true;
-  };
-
-  return { bookings, loading, error, refetch: fetchBookings, updateBookingStatus };
+  return { bookings, loading, error, refetch: fetchBookings };
 }
