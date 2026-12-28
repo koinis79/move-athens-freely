@@ -26,6 +26,7 @@ import { toast } from "@/hooks/use-toast";
 import { normalizePhone, PHONE_ERROR } from "@/lib/phone";
 import { reportClientError } from "@/lib/reportClientError";
 import { supabase } from "@/integrations/supabase/client";
+import { callAdminFunction } from "@/lib/edgeFunctions";
 
 /* ── Static helpers ─────────────────────────────────────── */
 
@@ -291,43 +292,28 @@ const NewBookingModal = ({ open, onOpenChange, defaultDate }: Props) => {
 
       // 3. Fire-and-forget: send confirmation email to customer + admin notification
       if (sendConfirmation && bookingNumber) {
-        const internalKey = import.meta.env.VITE_INTERNAL_API_KEY;
-        if (internalKey) {
-          fetch(
-            "https://lmgpuqgwkiapgpdsxvmb.supabase.co/functions/v1/send-booking-confirmation",
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${internalKey}`,
-              },
-              body: JSON.stringify({ booking_number: bookingNumber }),
-            }
-          )
-            .then(async (res) => {
-              if (res.ok) {
-                toast({ title: "Confirmation email sent ✉️" });
-              } else {
-                const err = await res.json().catch(() => ({}));
-                console.warn("Confirmation email failed:", err);
-                toast({
-                  title: "Booking created (email failed to send)",
-                  description: err?.error ?? "Check edge function logs",
-                  variant: "destructive",
-                });
-              }
-            })
-            .catch((err) => {
-              console.warn("Confirmation email fetch failed:", err);
+        callAdminFunction("send-booking-confirmation", { booking_number: bookingNumber })
+          .then(async (res) => {
+            if (res.ok) {
+              toast({ title: "Confirmation email sent ✉️" });
+            } else {
+              const err = await res.json().catch(() => ({}));
+              console.warn("Confirmation email failed:", err);
               toast({
                 title: "Booking created (email failed to send)",
-                description: "Network error — check edge function logs",
+                description: err?.error ?? "Check edge function logs",
                 variant: "destructive",
               });
+            }
+          })
+          .catch((err) => {
+            console.warn("Confirmation email fetch failed:", err);
+            toast({
+              title: "Booking created (email failed to send)",
+              description: "Network error — check edge function logs",
+              variant: "destructive",
             });
-        } else {
-          console.warn("VITE_INTERNAL_API_KEY not set — confirmation email skipped");
-        }
+          });
       }
 
       reset();

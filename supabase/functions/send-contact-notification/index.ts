@@ -11,8 +11,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  * special-requirements text. As a backstop, keys that look personal or secret
  * are dropped and emails / key-shaped strings are masked. Never throws.
  *
- * Alert test: a request with header `x-alert-test: <INTERNAL_API_KEY>` logs one
- * synthetic 'info' row and returns before any real work.
+ * This function is public, so unlike the others it has no x-alert-test: nothing
+ * here accepts INTERNAL_API_KEY.
  */
 const APP_ERROR_SOURCE = "send-contact-notification";
 const APP_ERROR_BLOCKED_KEY = /(email|phone|name|address|card|cvc|iban|secret|token|key|password|note|requirement|health)/i;
@@ -67,18 +67,13 @@ async function logAppError(
   }
 }
 
-async function alertTestResponse(req: Request): Promise<Response | null> {
-  const key = Deno.env.get("INTERNAL_API_KEY");
-  if (!key || req.headers.get("x-alert-test") !== key) return null;
-  await logAppError("TEST: synthetic error to check alerting", { test: true }, "info");
-  return new Response(JSON.stringify({ ok: true, test: true }), { headers: { "Content-Type": "application/json" } });
-}
 /* ── end app_errors logging ─────────────────────────────────────────────────── */
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
-const INTERNAL_API_KEY = Deno.env.get("INTERNAL_API_KEY")!;
+// Shared with claude-chat; salts the IP hash used for rate limiting.
+const CHAT_IP_SALT = Deno.env.get("CHAT_IP_SALT") ?? "";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -86,105 +81,131 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
 };
 
+// PUBLIC function: the contact and partner forms call it without any key. All it
+// can do is send one notification to our own inbox. It validates the input,
+// escapes it, and is rate-limited per IP and in total
+// (take_contact_notification_slot, migration 20261229000000).
+
+const MAX_BODY_BYTES = 20_000;
+const LIMITS = { name: 100, email: 255, phone: 40, subject: 250, message: 3000 };
+const SOURCES = ["contact_form", "b2b_inquiry"];
+const EMAIL_RE = /^[^\s@<>"(),;:\\]+@[^\s@<>"(),;:\\]+\.[^\s@<>"(),;:\\]{2,}$/;
+
 interface InquiryData {
   name: string;
   email: string;
-  phone?: string | null;
-  subject?: string | null;
+  phone: string | null;
+  subject: string | null;
   message: string;
   source: string;
-  created_at?: string;
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+
+/** Trimmed text within the limit, null when empty, undefined when invalid. */
+function cleanText(value: unknown, max: number, multiline = false): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  if (text.length > max) return undefined;
+  // eslint-disable-next-line no-control-regex -- rejecting them is the point
+  const forbidden = multiline ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+  if (forbidden.test(text)) return undefined;
+  return text || null;
+}
+
+/** The validated inquiry, or the name of the first invalid field. */
+function parseInquiry(body: unknown): InquiryData | string {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
+  const b = body as Record<string, unknown>;
+  const name = cleanText(b.name, LIMITS.name);
+  if (!name) return "name";
+  const email = cleanText(b.email, LIMITS.email);
+  if (!email || !EMAIL_RE.test(email)) return "email";
+  const phone = cleanText(b.phone, LIMITS.phone);
+  if (phone === undefined) return "phone";
+  const subject = cleanText(b.subject, LIMITS.subject);
+  if (subject === undefined) return "subject";
+  const message = cleanText(b.message, LIMITS.message, true);
+  if (!message) return "message";
+  if (typeof b.source !== "string" || !SOURCES.includes(b.source)) return "source";
+  return { name, email, phone, subject, message, source: b.source };
+}
+
+/** Salted SHA-256. Never store or log the raw IP. */
+async function hashIp(ip: string): Promise<string> {
+  const data = new TextEncoder().encode(`${CHAT_IP_SALT}:contact:${ip}`);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 Deno.serve(async (req: Request) => {
-  const alertTest = await alertTestResponse(req);
-  if (alertTest) return alertTest;
-
-  // CORS Preflight — must be BEFORE auth
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    return json({ error: "Request too large" }, 413);
   }
-
-  // ── Auth: require INTERNAL_API_KEY ──
-  const authHeader = req.headers.get("Authorization") ?? "";
-  const token = authHeader.replace(/^Bearer\s+/i, "");
-  if (!token || token !== INTERNAL_API_KEY) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-
-  let inquiry: InquiryData;
-
+  let body: unknown;
   try {
-    const body = await req.json();
+    const raw = await req.text();
+    if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return json({ error: "Request too large" }, 413);
+    body = JSON.parse(raw);
+  } catch {
+    return json({ error: "Invalid request body" }, 400);
+  }
 
-    if (body.inquiry_id) {
-      // Fetch from DB by ID (used when caller has the ID)
-      const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-      const { data, error: fetchErr } = await supabase
-        .from("contact_inquiries")
-        .select("name, email, phone, subject, message, source, created_at")
-        .eq("id", body.inquiry_id)
-        .single();
+  const inquiry = parseInquiry(body);
+  if (typeof inquiry === "string") return json({ error: "Invalid input", field: inquiry }, 400);
 
-      if (fetchErr || !data) {
-        return new Response(JSON.stringify({ error: "Inquiry not found", details: fetchErr }), {
-          status: 404,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      inquiry = data;
-    } else if (body.name && body.email && body.message && body.source) {
-      // Direct payload — used when RLS prevents returning the inserted ID
-      inquiry = {
-        name: body.name,
-        email: body.email,
-        phone: body.phone ?? null,
-        subject: body.subject ?? null,
-        message: body.message,
-        source: body.source,
-        created_at: new Date().toISOString(),
-      };
-    } else {
-      throw new Error("Missing required fields: provide inquiry_id OR name+email+message+source");
-    }
-  } catch (e) {
-    return new Response(JSON.stringify({ error: "Invalid request body", details: String(e) }), {
-      status: 400,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+  // Requests without an IP share one bucket, so a missing header is no way around.
+  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const { data: slot, error: slotErr } = await supabase
+    .rpc("take_contact_notification_slot", { p_ip_hash: await hashIp(ip) });
+  if (slotErr) {
+    // No limiter, no email. The inquiry itself is already in contact_inquiries.
+    await logAppError(`Inquiry notification not sent, rate limiter failed: ${slotErr.message}`, {
+      inquiry_source: inquiry.source,
     });
+    return json({ error: "Temporarily unavailable" }, 503);
+  }
+  if (slot !== "ok") {
+    // Not logged to app_errors: a flood must not become an alert flood.
+    console.warn("Inquiry notification refused:", slot);
+    return json({ error: "rate_limited" }, 429);
   }
 
   // Build the email
   const label = inquiry.source === "b2b_inquiry" ? "B2B Partnership" : "Contact";
   const subjectStr = `📩 New [${label}] inquiry from ${inquiry.name}`;
   const phoneStr = inquiry.phone ? inquiry.phone : "Not provided";
-  const dateStr = inquiry.created_at
-    ? new Date(inquiry.created_at).toLocaleString("en-GB", { timeZone: "Europe/Athens" })
-    : new Date().toLocaleString("en-GB", { timeZone: "Europe/Athens" });
+  const dateStr = new Date().toLocaleString("en-GB", { timeZone: "Europe/Athens" });
 
   const html = `
     <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #111827;">
       <h2 style="color: #00838F;">New Inquiry: ${label}</h2>
-      <p><strong>Name:</strong> ${inquiry.name}</p>
-      <p><strong>Email:</strong> <a href="mailto:${inquiry.email}">${inquiry.email}</a></p>
-      <p><strong>Phone:</strong> ${phoneStr}</p>
-      <p><strong>Subject:</strong> ${inquiry.subject || "No subject"}</p>
+      <p><strong>Name:</strong> ${escapeHtml(inquiry.name)}</p>
+      <p><strong>Email:</strong> <a href="mailto:${escapeHtml(inquiry.email)}">${escapeHtml(inquiry.email)}</a></p>
+      <p><strong>Phone:</strong> ${escapeHtml(phoneStr)}</p>
+      <p><strong>Subject:</strong> ${escapeHtml(inquiry.subject ?? "No subject")}</p>
       <p><strong>Date:</strong> ${dateStr} (Athens time)</p>
       
-      <div style="margin-top: 20px; padding: 15px; background: #f3f4f6; border-radius: 6px; white-space: pre-wrap;">${inquiry.message}</div>
+      <div style="margin-top: 20px; padding: 15px; background: #f3f4f6; border-radius: 6px; white-space: pre-wrap;">${escapeHtml(inquiry.message)}</div>
       
       <p style="margin-top: 30px; font-size: 12px; color: #6b7280;">
-        Source: ${inquiry.source} | Movability Admin Notification
+        Source: ${escapeHtml(inquiry.source)} | Movability Admin Notification
       </p>
     </div>
   `;
@@ -205,21 +226,15 @@ Deno.serve(async (req: Request) => {
     }),
   });
 
-  const resData = await resReq.json();
+  const resData = await resReq.json().catch(() => null);
 
   if (!resReq.ok) {
     // The inquiry is still in contact_inquiries; only the notification is lost.
     await logAppError(`Inquiry notification rejected by Resend: HTTP ${resReq.status} ${resData?.message ?? ""}`, {
       inquiry_source: inquiry.source,
     });
-    return new Response(JSON.stringify({ error: "Failed to send email", details: resData }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ error: "Failed to send email" }, 502);
   }
 
-  return new Response(JSON.stringify({ success: true, emailId: resData.id }), {
-    status: 200,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
+  return json({ success: true });
 });

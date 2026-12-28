@@ -16,6 +16,7 @@ import {
 import SEOHead from "@/components/SEOHead";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { INQUIRY_LIMITS, isInquiryEmail, notifyInquiry } from "@/lib/edgeFunctions";
 
 const BUSINESS_TYPES = [
   "Hotel / Resort",
@@ -47,6 +48,10 @@ const Partners = () => {
         description: "Business name, contact person, and email are required.",
         variant: "destructive",
       });
+      return;
+    }
+    if (!isInquiryEmail(form.email.trim())) {
+      toast({ title: "Please enter a valid email address", variant: "destructive" });
       return;
     }
     setSubmitting(true);
@@ -81,14 +86,7 @@ const Partners = () => {
     toast({ title: "Thanks — we'll be in touch within 1 business day" });
 
     // Non-blocking notification email — pass payload directly (RLS blocks .select("id") for anon)
-    fetch(`https://lmgpuqgwkiapgpdsxvmb.supabase.co/functions/v1/send-contact-notification`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${import.meta.env.VITE_INTERNAL_API_KEY}`,
-      },
-      body: JSON.stringify({ name, email, phone, subject, message, source: "b2b_inquiry" }),
-    }).catch(console.error);
+    void notifyInquiry({ name, email, phone, subject, message, source: "b2b_inquiry" });
   };
 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) =>
@@ -216,19 +214,19 @@ const Partners = () => {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <label htmlFor="businessName" className="text-sm font-medium text-foreground">Business name <span className="text-red-500">*</span></label>
-                  <input id="businessName" type="text" required value={form.businessName} onChange={(e) => set("businessName", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="Hotel Grande Bretagne" />
+                  <input id="businessName" type="text" required maxLength={150} value={form.businessName} onChange={(e) => set("businessName", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="Hotel Grande Bretagne" />
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="contactPerson" className="text-sm font-medium text-foreground">Contact person <span className="text-red-500">*</span></label>
-                  <input id="contactPerson" type="text" required value={form.contactPerson} onChange={(e) => set("contactPerson", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="Maria Papadopoulos" />
+                  <input id="contactPerson" type="text" required maxLength={INQUIRY_LIMITS.name} value={form.contactPerson} onChange={(e) => set("contactPerson", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="Maria Papadopoulos" />
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="email" className="text-sm font-medium text-foreground">Email <span className="text-red-500">*</span></label>
-                  <input id="email" type="email" required value={form.email} onChange={(e) => set("email", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="maria@hotel.gr" />
+                  <input id="email" type="email" required maxLength={INQUIRY_LIMITS.email} value={form.email} onChange={(e) => set("email", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="maria@hotel.gr" />
                 </div>
                 <div className="space-y-1.5">
                   <label htmlFor="phone" className="text-sm font-medium text-foreground">Phone</label>
-                  <input id="phone" type="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="+30 210 000 0000" />
+                  <input id="phone" type="tel" maxLength={INQUIRY_LIMITS.phone} value={form.phone} onChange={(e) => set("phone", e.target.value)} className="w-full h-10 px-3 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="+30 210 000 0000" />
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label htmlFor="businessType" className="text-sm font-medium text-foreground">Business type</label>
@@ -238,7 +236,7 @@ const Partners = () => {
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label htmlFor="message" className="text-sm font-medium text-foreground">How can we help?</label>
-                  <textarea id="message" rows={4} value={form.message} onChange={(e) => set("message", e.target.value)} className="w-full min-h-[96px] px-3 py-2 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="Tell us about your business and what kind of partnership you're looking for." />
+                  <textarea id="message" rows={4} maxLength={2000} value={form.message} onChange={(e) => set("message", e.target.value)} className="w-full min-h-[96px] px-3 py-2 rounded-md border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring" placeholder="Tell us about your business and what kind of partnership you're looking for." />
                 </div>
               </div>
               <button type="submit" disabled={submitting} className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-primary text-primary-foreground px-6 py-3 text-base font-bold hover:bg-primary/90 transition-colors disabled:opacity-60">
